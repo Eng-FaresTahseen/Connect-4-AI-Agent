@@ -8,9 +8,9 @@ the view; on the computer's turn the alpha-beta agent searches K levels, the
 minimax tree is printed, and the chosen disc is dropped.  At the end the number
 of connected-fours of each side is compared.
 
-View interface expected (view/game_view.py):
+View interface (implemented by view/console_view.py AND view/game_view.py):
     show_board(board)               draw the board
-    get_human_move(board) -> int    0-based column chosen by the human (must be valid)
+    get_human_move(board) -> int    0-based column chosen by the human
     show_message(text)              print any message
     show_result(human_score, ai_score)
 """
@@ -31,7 +31,8 @@ class GameController:
         self.human_turn = human_first
         self.symbols = symbols or {human_piece: "H", ai_piece: "C"}
         self.agent = AlphaBetaAgent(ai_piece, human_piece, k, self.symbols, show_leaf_boards)
-        self.printer = TreePrinter(print_depth, out=view.show_message)
+        self.printer = TreePrinter(print_depth,
+                                   out=view.show_message if view.prints_tree_text else (lambda _line: None))
         self.save_dir = save_trees_dir
         self.turn_stats = []                      # one dict per computer move (for the report)
         if save_trees_dir:
@@ -47,8 +48,8 @@ class GameController:
                 self._ai_move()
             self.human_turn = not self.human_turn
             self.view.show_board(self.board)
-            self.view.show_message("Score  Human: %d   Computer: %d" % (
-                count_fours(self.board, self.human), count_fours(self.board, self.ai)))
+            self.view.show_scores(count_fours(self.board, self.human),
+                                  count_fours(self.board, self.ai))
         self._finish()
 
     # ------------------------------------------------------------------
@@ -65,7 +66,8 @@ class GameController:
 
         n = len(self.turn_stats) + 1
         path = os.path.join(self.save_dir, "tree_turn_%02d.txt" % n) if self.save_dir else None
-        self.printer.print_tree(root, path)       # console (+ file for the report)
+        self.printer.print_tree(root, path)       # console text (+ file for the report)
+        self.view.show_search_tree(root, self.board, self.ai, self.human, col, stats)
 
         self.turn_stats.append(stats)
         self.view.show_message("Computer plays column %d | value=%s | nodes=%d | cut-offs=%d | time=%.3fs"

@@ -3,7 +3,7 @@ main.py - entry point: Connect 4, human vs. computer (minimax + alpha-beta, dept
 Run:  python main.py
 """
 from model.board import Board
-from view.game_view import GameView
+from view.console_view import ConsoleView
 from controller.game_controller import GameController
 
 ROWS, COLS = 6, 7          # required minimum: width >= 7, length >= 6
@@ -27,7 +27,7 @@ def main():
     depth = input("Max tree depth to print (Enter = whole tree): ").strip()
     print_depth = int(depth) if depth.isdigit() else None
 
-    controller = GameController(Board(ROWS, COLS), GameView(), k,
+    controller = GameController(Board(ROWS, COLS), ConsoleView(), k,
                                 human_first=human_first, print_depth=print_depth,
                                 show_leaf_boards=leaf)
     controller.run()
