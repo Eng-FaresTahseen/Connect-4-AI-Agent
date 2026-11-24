@@ -28,6 +28,7 @@ tree node : dict
 
 import math
 import os
+import sys
 from collections import deque
 import random
 import tkinter as tk
@@ -59,13 +60,17 @@ DISC_SIZE = CELL - 12        # PNGs are 1024x1024 -> resized to this
 HOLE_R = CELL / 2 - 8        # radius of the holes cut in the front plate
 BOARD_RADIUS = 26           # rounded outer corners of the board
 BACKDROP_COLOR = EMPTY_COLOR # what you see through an empty hole
-RES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources")
+if getattr(sys, "frozen", False):            # inside a PyInstaller exe: files are unpacked to _MEIPASS
+    RES_DIR = os.path.join(sys._MEIPASS, "view", "resources")
+else:
+    RES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources")
 GRAVITY = 1.3                # px / frame^2   (bigger = falls faster)
 BOUNCE = 0.32                # fraction of speed kept after hitting the bottom (0 = no bounce)
 MIN_BOUNCE_SPEED = 2.5       # stop bouncing when speed drops below this
 SOUND_ENABLED = True
 RESET_VOLUME = 0.5           # volume of the New Game / reset sound
 DROP_VOLUME = 0.5            # master volume of the drop sounds (0.0 - 1.0)
+MUSIC_VOLUME = 0.5           # volume of the looping background music (resources/music.wav)
 FRAME_MS = 16                # ~60 fps
 DEFAULT_K = 4                # default search depth shown on the home page
 MAX_K = 8                    # upper bound for K (a deeper search takes far too long in Python)
@@ -411,8 +416,9 @@ class ConnectFourView:
         self.root.grid_propagate(False)
         self._load_images()
         self._load_sounds()
-        self.sound_var = tk.StringVar()
-        self._refresh_sound_label()
+        self.music_var = tk.StringVar()
+        self.sfx_var = tk.StringVar()
+        self._refresh_sound_labels()
 
         # callbacks set by the controller
         self._on_column_click = None
@@ -443,8 +449,9 @@ class ConnectFourView:
         self._build_layout()
         self._draw_empty_board()
         self.root.bind("<Return>", self._on_enter)
-        self.root.bind("<m>", lambda e: None if isinstance(e.widget, (tk.Spinbox, tk.Entry))
-                       else self.toggle_mute())
+        for key, fn in (("<m>", self.toggle_music), ("<n>", self.toggle_sfx)):
+            self.root.bind(key, lambda e, fn=fn: None if isinstance(e.widget, (tk.Spinbox, tk.Entry))
+                           else fn())
         self.root.bind("<F11>", lambda _e: self.set_fullscreen(not self._fullscreen))
         self.root.bind("<Escape>", lambda _e: self.set_fullscreen(False))
         self._fullscreen = False
@@ -507,10 +514,14 @@ class ConnectFourView:
         style.configure("Start.TButton", font=("Arial", 14, "bold"), padding=8)
         ttk.Button(inner, text="Start Game", style="Start.TButton",
                    command=self._start_clicked).pack(pady=(18, 0))
-        ttk.Button(inner, textvariable=self.sound_var, width=11,
-                   command=self.toggle_mute).pack(pady=(8, 0))
+        snd = ttk.Frame(inner)
+        snd.pack(pady=(8, 0))
+        ttk.Button(snd, textvariable=self.music_var, width=12,
+                   command=self.toggle_music).pack(side="left", padx=4)
+        ttk.Button(snd, textvariable=self.sfx_var, width=12,
+                   command=self.toggle_sfx).pack(side="left", padx=4)
         ttk.Button(inner, text="Quit", command=self._close).pack(pady=(8, 0))
-        tk.Label(inner, text="F11: fullscreen   |   Esc: leave fullscreen   |   M: mute",
+        tk.Label(inner, text="F11: fullscreen   |   Esc: leave fullscreen",
                  font=("Arial", 9), fg="#c5d3ff", bg=bg).pack(pady=(14, 0))
 
     def _start_clicked(self):
@@ -566,8 +577,10 @@ class ConnectFourView:
         btns = ttk.Frame(left)
         btns.pack()
         ttk.Button(btns, text="New Game", command=self._new_game_clicked).pack(side="left", padx=4)
-        ttk.Button(btns, textvariable=self.sound_var, width=11,
-                   command=self.toggle_mute).pack(side="left", padx=4)
+        ttk.Button(btns, textvariable=self.music_var, width=12,
+                   command=self.toggle_music).pack(side="left", padx=4)
+        ttk.Button(btns, textvariable=self.sfx_var, width=12,
+                   command=self.toggle_sfx).pack(side="left", padx=4)
 
         # ---- right: minimax tree viewer ----
         right = ttk.LabelFrame(main, text="Minimax tree (current turn)", padding=6)
@@ -657,7 +670,9 @@ class ConnectFourView:
         self.drop_sounds = []
         self.reset_sound = None
         self._last_sound = None
-        self._muted = False
+        self._sfx_muted = False
+        self._music_muted = False
+        self._has_music = False
         if not SOUND_ENABLED:
             return
         if not HAS_PYGAME:
@@ -676,10 +691,19 @@ class ConnectFourView:
                 self.reset_sound = pygame.mixer.Sound(reset_path)
             else:
                 print(f"[view] missing sound: {reset_path}")
+            music_path = os.path.join(RES_DIR, "music.wav")      # background music (streamed, looped)
+            if os.path.exists(music_path):
+                pygame.mixer.music.load(music_path)
+                pygame.mixer.music.set_volume(MUSIC_VOLUME)
+                pygame.mixer.music.play(loops=-1)
+                self._has_music = True
+            else:
+                print(f"[view] missing music: {music_path}")
         except pygame.error as e:          # e.g. no audio device
             print(f"[view] sound disabled: {e}")
             self.drop_sounds = []
             self.reset_sound = None
+            self._has_music = False
 
     def _pick_drop_sound(self):
         """Pick a different variation than the previous drop (random if more than one)."""
@@ -690,13 +714,13 @@ class ConnectFourView:
         return self._last_sound
 
     def _play(self, snd, volume=1.0):
-        if snd and not self._muted:
+        if snd and not self._sfx_muted:
             snd.set_volume(max(0.0, min(1.0, volume)) * DROP_VOLUME)
             snd.play()
 
     def play_reset_sound(self):
         """Play Reset.wav (the New Game button calls this; the controller may too)."""
-        if self.reset_sound and not self._muted:
+        if self.reset_sound and not self._sfx_muted:
             self.reset_sound.set_volume(RESET_VOLUME)
             self.reset_sound.play()
 
@@ -738,20 +762,32 @@ class ConnectFourView:
             raise WindowClosed()
         check()
 
-    def toggle_mute(self):
-        """Mute / unmute all sounds (button, or the M key)."""
-        if not self.drop_sounds:
+    def toggle_music(self):
+        """Mute / unmute the background music (button, or the M key)."""
+        if not self._has_music:
             return
-        self._muted = not self._muted
-        if self._muted and HAS_PYGAME:
-            pygame.mixer.stop()                 # cut anything still playing
-        self._refresh_sound_label()
-
-    def _refresh_sound_label(self):
-        if not self.drop_sounds:
-            self.sound_var.set("Sound: N/A")
+        self._music_muted = not self._music_muted
+        if self._music_muted:
+            pygame.mixer.music.pause()
         else:
-            self.sound_var.set("Sound: OFF" if self._muted else "Sound: ON")
+            pygame.mixer.music.unpause()
+        self._refresh_sound_labels()
+
+    def toggle_sfx(self):
+        """Mute / unmute the sound effects: drops + reset (button, or the N key)."""
+        if not (self.drop_sounds or self.reset_sound):
+            return
+        self._sfx_muted = not self._sfx_muted
+        if self._sfx_muted:
+            pygame.mixer.stop()                 # cut effects still playing (music is separate)
+        self._refresh_sound_labels()
+
+    def _refresh_sound_labels(self):
+        has_sfx = bool(self.drop_sounds or self.reset_sound)
+        self.music_var.set("Music: N/A" if not self._has_music
+                           else "Music: OFF" if self._music_muted else "Music: ON")
+        self.sfx_var.set("SFX: N/A" if not has_sfx
+                         else "SFX: OFF" if self._sfx_muted else "SFX: ON")
 
     # ------------------------------------------------------------------
     # Public API (called by the controller)
@@ -823,6 +859,10 @@ class ConnectFourView:
         return self._col_choice
 
     def show_message(self, text):
+        # "Computer plays column ..." only flashes during the drop animation, and the same
+        # numbers are already in the tree panel's info line -> not shown in the status bar.
+        if text.startswith("Computer plays column"):
+            return
         self.set_status(text)
 
     def show_scores(self, human, computer):
