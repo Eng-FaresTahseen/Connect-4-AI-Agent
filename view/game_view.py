@@ -73,7 +73,7 @@ DROP_VOLUME = 0.5            # master volume of the drop sounds (0.0 - 1.0)
 MUSIC_VOLUME = 0.5           # volume of the looping background music (resources/music.wav)
 FRAME_MS = 16                # ~60 fps
 DEFAULT_K = 4                # default search depth shown on the home page
-MAX_K = 8                    # upper bound for K (a deeper search takes far too long in Python)
+MAX_K = None                 # no upper limit on K (a very deep search can take a very long time)
 MAX_TREE_NODES = 4000        # cap so the Treeview stays responsive
 
 
@@ -489,7 +489,7 @@ class ConnectFourView:
         tk.Label(card, text="Search depth (K)", font=("Arial", 12, "bold"), bg="white"
                  ).grid(row=0, column=0, sticky="w")
         self.k_var = tk.StringVar(value=str(DEFAULT_K))
-        tk.Spinbox(card, from_=1, to=MAX_K, textvariable=self.k_var, width=5,
+        tk.Entry(card, textvariable=self.k_var, width=6,
                    font=("Arial", 12), justify="center").grid(row=0, column=1, padx=(16, 0))
         tk.Label(card, text="Higher K = stronger AI, but slower to think.",
                  font=("Arial", 9), fg="#757575", bg="white"
@@ -527,10 +527,10 @@ class ConnectFourView:
     def _start_clicked(self):
         try:
             k = int(self.k_var.get())
-            if not 1 <= k <= MAX_K:
+            if k < 1:                      # K is free input: only require a positive integer
                 raise ValueError
         except ValueError:
-            self.home_error_var.set(f"K must be a whole number between 1 and {MAX_K}.")
+            self.home_error_var.set("K must be a whole number >= 1.")
             return
         self.home_error_var.set("")
         settings = {"k": k, "first": self.first_var.get()}
